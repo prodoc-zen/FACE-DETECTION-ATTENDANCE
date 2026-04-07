@@ -75,6 +75,18 @@
   position: relative;
 }
 
+.face-guide {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: min(42vw, 240px);
+  aspect-ratio: 1 / 1;
+  transform: translate(-50%, -50%);
+  border: 3px solid rgb(16 185 129 / 0.9);
+  border-radius: 14px;
+  box-shadow: 0 0 0 9999px rgb(0 0 0 / 0.2), 0 0 22px rgb(16 185 129 / 0.55);
+  pointer-events: none;
+}
+
 .scan-badge {
   position: absolute;
   top: 10px;
@@ -168,6 +180,13 @@ button {
 button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.btn-table {
+  padding: 0.35rem 0.6rem;
+  font-size: 0.78rem;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #0f172a, #334155);
 }
 
 .status {

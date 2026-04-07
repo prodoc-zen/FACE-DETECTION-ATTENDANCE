@@ -10,7 +10,7 @@ function App() {
   const [scanState, setScanState] = useState({ detected: false, hint: '' })
   const [pendingMatch, setPendingMatch] = useState(null)
   const [cameraActive, setCameraActive] = useState(false)
-  const [enrollProgress, setEnrollProgress] = useState(null) // null | { elapsed, total }
+  const [enrollProgress, setEnrollProgress] = useState(null) // null | { elapsed, total, paused, mode }
   const [formData, setFormData] = useState({
     student_id: '',
     student_name: '',
@@ -20,6 +20,7 @@ function App() {
   const videoRef = useRef(null)
   const streamRef = useRef(null)
   const canvasRef = useRef(null)
+  const faceDetectedRef = useRef(false)
 
   const pendingStudents = useMemo(
     () => students.filter((student) => !student.has_face_data),
@@ -46,7 +47,9 @@ function App() {
           body: JSON.stringify({ image_b64: shot }),
         })
         const data = await res.json().catch(() => ({}))
-        setScanState({ detected: !!data.face_detected, hint: data.hint || '' })
+        const detected = !!data.face_detected
+        faceDetectedRef.current = detected
+        setScanState({ detected, hint: data.hint || '' })
       } catch {
         // ignore polling errors
       }
@@ -83,6 +86,7 @@ function App() {
     if (videoRef.current) {
       videoRef.current.srcObject = null
     }
+    faceDetectedRef.current = false
     setCameraActive(false)
     setScanState({ detected: false, hint: '' })
   }
@@ -146,17 +150,51 @@ function App() {
     })
   }
 
-  async function collectFrames(durationMs = 12000, intervalMs = 250) {
-    const frames = []
-    const start = Date.now()
-    const total = Math.ceil(durationMs / 1000)
-    setEnrollProgress({ elapsed: 0, total })
+  function getGuidedInstruction(mode, ratio) {
+    if (mode === 'enroll') {
+      if (ratio < 0.2) return 'Keep your face centered.'
+      if (ratio < 0.4) return 'Turn your face slightly left.'
+      if (ratio < 0.6) return 'Turn your face slightly right.'
+      if (ratio < 0.8) return 'Lift your chin a little.'
+      return 'Lower your chin a little.'
+    }
 
-    while (Date.now() - start < durationMs) {
+    if (ratio < 0.5) return 'Hold still and face the camera.'
+    return 'Keep still for final verification.'
+  }
+
+  async function collectFrames(durationMs = 12000, intervalMs = 250, mode = 'enroll') {
+    const frames = []
+    const maxWallClockMs = durationMs * 3
+    const wallStart = Date.now()
+    let detectedMs = 0
+    const total = Math.ceil(durationMs / 1000)
+    setEnrollProgress({ elapsed: 0, total, paused: false, mode })
+
+    while (detectedMs < durationMs) {
+      if (Date.now() - wallStart > maxWallClockMs) {
+        break
+      }
+
       const shot = captureFrame()
-      if (shot) frames.push(shot)
-      const elapsed = Math.min(total, Math.ceil((Date.now() - start) / 1000))
-      setEnrollProgress({ elapsed, total })
+      const faceDetected = faceDetectedRef.current
+
+      if (shot && faceDetected) {
+        frames.push(shot)
+        detectedMs += intervalMs
+      }
+
+      const elapsed = Math.min(total, Math.floor(detectedMs / 1000))
+      const ratio = total > 0 ? elapsed / total : 0
+      const guide = getGuidedInstruction(mode, ratio)
+
+      if (faceDetected) {
+        setStatusText(`${guide} Capturing... ${total - elapsed}s remaining.`)
+      } else {
+        setStatusText('Paused: no face detected. Position your face inside the square.')
+      }
+
+      setEnrollProgress({ elapsed, total, paused: !faceDetected, mode })
       await delay(intervalMs)
     }
 
@@ -197,10 +235,10 @@ function App() {
     try {
       await startCamera()
       await delay(800)
-      setStatusText('Look directly at the camera. Capturing for 12 seconds...')
+      setStatusText('Look directly at the camera. Capture starts when your face is detected.')
 
-      // Collect frames over 12 seconds (~48 frames at 250ms intervals)
-      const frames = await collectFrames(12000, 250)
+      // Capture 18 effective seconds of detected-face frames for better enrollment quality.
+      const frames = await collectFrames(18000, 250, 'enroll')
       if (frames.length < 5) {
         throw new Error('Not enough camera frames captured.')
       }
@@ -228,23 +266,17 @@ function App() {
     try {
       await startCamera()
       await delay(800)
-      setStatusText('Hold still — scanning for 3 seconds...')
+      setStatusText('Hold still — scan timer starts only when a face is detected...')
 
-      // Capture ~12 frames over 3 seconds for majority-vote recognition
-      const frames = []
-      const captureStart = Date.now()
-      while (Date.now() - captureStart < 3000) {
-        const shot = captureFrame()
-        if (shot) frames.push(shot)
-        await delay(250)
-      }
+      // Capture 6 effective seconds with pause-on-no-face for more reliable recognition.
+      const frames = await collectFrames(6000, 250, 'attendance')
 
       if (frames.length === 0) throw new Error('Unable to capture frames from camera.')
 
       setStatusText(`Analysing ${frames.length} frames...`)
       const result = await apiRequest('/api/attendance/preview-batch', {
         method: 'POST',
-        body: JSON.stringify({ frames }),
+        body: JSON.stringify({ frames, match_threshold: 0.8 }),
       })
 
       if (!result.recognized) {
@@ -259,6 +291,26 @@ function App() {
     } catch (error) {
       setStatusText(error.message)
       stopCamera()
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  async function handleClearFaceData(student) {
+    const ok = window.confirm(`Remove face data for ${student.student_name}?`)
+    if (!ok) return
+
+    setIsLoading(true)
+    setStatusText(`Removing face data for ${student.student_name}...`)
+
+    try {
+      await apiRequest(`/api/attendance/students/${student.student_id}/face-data`, {
+        method: 'DELETE',
+      })
+      setStatusText(`Face data removed for ${student.student_name}.`)
+      await loadStudents()
+    } catch (error) {
+      setStatusText(error.message)
     } finally {
       setIsLoading(false)
     }
@@ -318,6 +370,7 @@ function App() {
                 {scanState.detected ? 'Face detected' : 'No face'}
               </div>
             )}
+            {cameraActive && <div className="face-guide" />}
           </div>
           {cameraActive && scanState.hint && <p className="scan-hint">{scanState.hint}</p>}
           {enrollProgress && (
@@ -328,7 +381,7 @@ function App() {
               />
               <span className="enroll-label">
                 {enrollProgress.elapsed < enrollProgress.total
-                  ? `${enrollProgress.total - enrollProgress.elapsed}s remaining`
+                  ? `${enrollProgress.mode === 'enroll' ? 'Enroll' : 'Scan'} ${enrollProgress.total - enrollProgress.elapsed}s remaining${enrollProgress.paused ? ' (paused)' : ''}`
                   : 'Processing...'}
               </span>
             </div>
@@ -406,6 +459,7 @@ function App() {
                 <th>Name</th>
                 <th>Course</th>
                 <th>Face Status</th>
+                <th>Action</th>
               </tr>
             </thead>
             <tbody>
@@ -415,6 +469,20 @@ function App() {
                   <td>{student.student_name}</td>
                   <td>{student.course || '-'}</td>
                   <td>{student.has_face_data ? 'Enrolled' : 'Pending'}</td>
+                  <td>
+                    {student.has_face_data ? (
+                      <button
+                        type="button"
+                        className="btn-table"
+                        onClick={() => handleClearFaceData(student)}
+                        disabled={isLoading}
+                      >
+                        Remove Face
+                      </button>
+                    ) : (
+                      '-'
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

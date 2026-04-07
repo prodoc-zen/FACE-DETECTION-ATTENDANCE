@@ -1,6 +1,7 @@
 import base64
 import datetime
 import json
+import math
 import os
 from typing import Any
 
@@ -25,6 +26,10 @@ MYSQL_STUDENT_TABLE = "students"
 MAX_PROTOTYPES_PER_STUDENT = 12
 DEFAULT_THRESHOLD = 0.72
 DEFAULT_MARGIN = 0.035
+BATCH_THRESHOLD = 0.80
+BATCH_MARGIN = 0.05
+BATCH_MIN_VOTE_RATIO = 0.70
+BATCH_MIN_WIN_VOTES = 5
 
 app = FastAPI(title="Hiusa Face Attendance API")
 
@@ -500,7 +505,7 @@ def recognize(body: RecognizeFrame):
 
 class RecognizeBatch(BaseModel):
     frames: list[str]
-    match_threshold: float = DEFAULT_THRESHOLD
+    match_threshold: float = BATCH_THRESHOLD
 
 
 @app.post("/recognize-batch")
@@ -528,7 +533,7 @@ def recognize_batch(body: RecognizeBatch):
             continue
 
         probe, quality = compute_face_embedding(face)
-        if probe is None or quality < 40:
+        if probe is None or quality < 45:
             continue
 
         valid_frames += 1
@@ -551,7 +556,7 @@ def recognize_batch(body: RecognizeBatch):
         second = student_scores[1]["score"] if len(student_scores) > 1 else -1.0
         margin = best["score"] - second
 
-        if best["score"] >= float(body.match_threshold) and margin >= DEFAULT_MARGIN:
+        if best["score"] >= float(body.match_threshold) and margin >= BATCH_MARGIN:
             sid = best["student_id"]
             vote_scores.setdefault(sid, []).append(best["score"])
             best_student_meta[sid] = {"student_name": best["student_name"]}
@@ -567,14 +572,15 @@ def recognize_batch(body: RecognizeBatch):
     winner_votes = len(vote_scores[winner_id])
     winner_mean = float(np.mean(vote_scores[winner_id]))
 
-    # require majority (>50% of valid frames)
-    if winner_votes < max(1, valid_frames * 0.5):
+    required_votes = max(BATCH_MIN_WIN_VOTES, int(math.ceil(valid_frames * BATCH_MIN_VOTE_RATIO)))
+    if winner_votes < required_votes:
         return {
             "recognized": False,
-            "reason": "no_majority",
+            "reason": "insufficient_consensus",
             "valid_frames": valid_frames,
             "best_candidate": winner_id,
             "votes": winner_votes,
+            "required_votes": required_votes,
         }
 
     recognized_at = datetime.datetime.utcnow().replace(microsecond=0).isoformat() + "Z"

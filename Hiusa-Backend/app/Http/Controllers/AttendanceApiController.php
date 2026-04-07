@@ -98,6 +98,29 @@ class AttendanceApiController extends Controller
         ]);
     }
 
+    public function clearFaceData(string $studentId): JsonResponse
+    {
+        $student = Student::find($studentId);
+        if (! $student) {
+            return response()->json(['message' => 'Student not found.'], 404);
+        }
+
+        Student::query()
+            ->where('student_id', $studentId)
+            ->update([
+                'has_face_data' => false,
+                'embeddings_json' => null,
+                'embedding_count' => 0,
+            ]);
+
+        $student->refresh();
+
+        return response()->json([
+            'status' => 'face_data_cleared',
+            'student' => $student,
+        ]);
+    }
+
     public function detectFace(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -128,7 +151,7 @@ class AttendanceApiController extends Controller
             $response = Http::timeout(60)
                 ->post($this->pythonUrl('/recognize-batch'), [
                     'frames' => $validated['frames'],
-                    'match_threshold' => (float) ($validated['match_threshold'] ?? 0.72),
+                    'match_threshold' => (float) ($validated['match_threshold'] ?? 0.8),
                 ]);
         } catch (\Throwable $exception) {
             return response()->json([
