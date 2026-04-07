@@ -1,0 +1,33 @@
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700&family=IBM+Plex+Mono:wght@400;600&display=swap');
+
+:root {
+  --ink: #1b1b1f;
+  --ink-soft: #5a5b68;
+  --accent: #0f766e;
+  --line: #d8d9e2;
+  --surface: #fffefb;
+  font-family: 'Space Grotesk', sans-serif;
+  line-height: 1.4;
+  color: var(--ink);
+  background:
+    radial-gradient(circle at 15% 15%, rgb(15 118 110 / 0.14), transparent 32%),
+    radial-gradient(circle at 85% 6%, rgb(249 115 22 / 0.14), transparent 29%),
+    #f5f6fa;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+#root {
+  min-height: 100vh;
+}
+
+code {
+  font-family: 'IBM Plex Mono', monospace;
+}

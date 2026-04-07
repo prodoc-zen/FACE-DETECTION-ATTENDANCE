@@ -1,0 +1,6 @@
+fastapi
+mysql-connector-python
+numpy
+opencv-contrib-python
+python-multipart
+uvicorn[standard]
